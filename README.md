@@ -64,3 +64,7 @@ Two things make it work: Proton **Experimental** (Proton 10 shows colour bars in
 Tested on one machine only: Arch Linux, RTX 2050. Not affiliated with Lilith Games.
 
 Tests: `tests/run.sh`
+
+## Giấy phép / License
+
+[MIT](LICENSE). Chỉ áp dụng cho script trong kho này, không áp dụng cho game. / Covers the scripts here, not the game.
