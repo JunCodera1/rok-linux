@@ -38,9 +38,9 @@ rm "$XDG_CONFIG_HOME/rok-linux/config"
 check "shortcut"                           '"$ROK" shortcut >/dev/null && grep -qF "Exec=\"$ROK\" run" "$XDG_DATA_HOME/applications/rok-linux.desktop"'
 check "shortcut remove"                    '"$ROK" shortcut remove >/dev/null && [ ! -e "$XDG_DATA_HOME/applications/rok-linux.desktop" ]'
 
-# Process handling, with "sleep" under the game's process names
-mkdir "$T/bin"; cp "$(command -v sleep)" "$T/bin/MASS.exe"; cp "$(command -v sleep)" "$T/bin/wineserver"
-start() { STEAM_COMPAT_DATA_PATH="$1" "$T/bin/$2" 60 & bg+=($!); last=$!; sleep 0.2; }
+# Process handling, with a waiting bash under the game's process names
+mkdir "$T/bin"; cp "$BASH" "$T/bin/MASS.exe"; cp "$BASH" "$T/bin/wineserver"; mkfifo "$T/wait"
+start() { STEAM_COMPAT_DATA_PATH="$1" "$T/bin/$2" -c 'exec 3<>"$0"; read -r -t 60 -u 3' "$T/wait" & bg+=($!); last=$!; sleep 0.2; }
 alive() { kill -0 "$1" 2>/dev/null; }
 start "$T/other-game" MASS.exe; other=$last
 start "$P" MASS.exe; game=$last; start "$P" wineserver; server=$last
