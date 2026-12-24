@@ -10,7 +10,7 @@ Chạy **Rise of Kingdoms bản PC** trên Linux bằng Proton Experimental, kh�
 
 - Steam (bản cài thường, không phải Flatpak) và một driver Vulkan chạy được
 - Proton Experimental: `steam steam://install/1493710`
-- Steam Linux Runtime 3.0 (sniper): `steam steam://install/1628350`
+- Steam Linux Runtime mà Proton đó yêu cầu, hiện là 4.0: `steam steam://install/4183110` (`rok doctor` sẽ báo đúng bản)
 
 ## Cài và chơi
 
@@ -19,6 +19,7 @@ git clone https://github.com/JunCodera1/rok-linux.git
 cd rok-linux
 ./rok doctor                     # xem còn thiếu gì
 ./rok install ~/Downloads/ten-bo-cai.exe
+./build-codecs.sh                # tùy chọn: để hiện video mở đầu, cần curl, gcc và make
 ./rok run
 ./rok shortcut                   # thêm vào menu ứng dụng
 ```
@@ -39,9 +40,8 @@ Khi cài, giữ nguyên thư mục mặc định. Đã có sẵn thư mục game
 | Hiện tượng | Nguyên nhân và cách xử lý |
 |---|---|
 | Trang điều khoản / đăng nhập đen hoặc trắng, kẹt ở 6% | Cần `WINE_DISABLE_FULLSCREEN_HACK=1`, script đã đặt sẵn |
-| Video mở đầu chỉ có sọc màu | Gặp ở Proton 10. Dùng Proton Experimental |
-| Cửa sổ đứng hình sau khi game sập | `rok stop` rồi `rok run` |
-| Game sập khi kéo giãn cửa sổ | Nghi ngờ, chưa chắc chắn. Nên đổi kích thước trong game |
+| Video mở đầu đen hoặc sọc màu | Cần cả hai: đúng Steam Linux Runtime (xem `rok doctor`) và bộ giải mã H.264 (`./build-codecs.sh`), vì bộ Steam cho Proton mượn không bật H.264 |
+| Tắt game thì cửa sổ đứng hình | Lỗi của Wine: `wineserver` sập lúc game đóng. `rok run` tự dọn sau khoảng 2 giây; nếu còn kẹt thì `rok stop` |
 
 ## Đã thử trên
 
@@ -49,7 +49,7 @@ Arch Linux, NVIDIA RTX 2050, Proton Experimental, KDE Plasma và Hyprland. Máy 
 
 ## English
 
-Needs Steam (native package), Proton Experimental, Steam Linux Runtime 3.0 (sniper) and a working Vulkan driver.
+Needs Steam (native package), Proton Experimental, the Steam Linux Runtime it asks for (`rok doctor` names it) and a working Vulkan driver.
 Get the installer from the official site; no game files are included here.
 
 ```bash
@@ -59,8 +59,9 @@ Get the installer from the official site; no game files are included here.
 ./rok shortcut
 ```
 
-Two things make it work: Proton **Experimental** (Proton 10 shows colour bars instead of the intro video) and
-`WINE_DISABLE_FULLSCREEN_HACK=1` (otherwise the terms and sign-in pages stay blank and loading stops at 6%).
+`WINE_DISABLE_FULLSCREEN_HACK=1` is what gets past the blank terms and sign-in pages (loading stuck at 6%).
+Black or colour-bar intro videos need two things: the right Steam Linux Runtime, and an H.264 decoder, because the
+FFmpeg that Steam lends to Proton does not offer one. `./build-codecs.sh` builds it from the official source.
 Tested on one machine only: Arch Linux, RTX 2050. Not affiliated with Lilith Games.
 
 Tests: `tests/run.sh`

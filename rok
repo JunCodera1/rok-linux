@@ -9,6 +9,7 @@ CONFIG="${ROK_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rok-linux/config}"
 STEAM="${ROK_STEAM:-$HOME/.local/share/Steam}"
 PREFIX="${ROK_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/rok-linux}"
 APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+CODECS="${ROK_CODECS:-${XDG_DATA_HOME:-$HOME/.local/share}/rok-linux/codecs}"
 APP_ID=7777                       # made-up id: windows get the class steam_app_7777
 SUBDIR="Program Files (x86)/Rise of Kingdoms"
 
@@ -30,16 +31,38 @@ Settings: ~/.config/rok-linux/config (see config.example)
 U
 }
 
-find_tool() {                     # find_tool <folder name>: search every Steam library
+libraries() {                     # every Steam library folder
+  printf '%s\n' "$STEAM"
+  sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"/\1/p' "$STEAM/steamapps/libraryfolders.vdf" 2>/dev/null || true
+}
+find_tool() {                     # find_tool <folder name>
   local lib
   while IFS= read -r lib; do
     [ -d "$lib/steamapps/common/$1" ] && { printf '%s\n' "$lib/steamapps/common/$1"; return 0; }
-  done < <(printf '%s\n' "$STEAM"
-           sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"/\1/p' "$STEAM/steamapps/libraryfolders.vdf" 2>/dev/null || true)
+  done < <(libraries)
   return 1
 }
-proton_dir()  { if [ -n "${ROK_PROTON:-}" ]; then printf '%s\n' "$ROK_PROTON"; else find_tool "Proton - Experimental"; fi; }
-runtime_dir() { if [ -n "${ROK_RUNTIME:-}" ]; then printf '%s\n' "$ROK_RUNTIME"; else find_tool "SteamLinuxRuntime_sniper"; fi; }
+find_app() {                      # find_app <Steam app id>
+  local lib name
+  while IFS= read -r lib; do
+    name=$(sed -n 's/^[[:space:]]*"installdir"[[:space:]]*"\(.*\)"/\1/p' "$lib/steamapps/appmanifest_$1.acf" 2>/dev/null || true)
+    [ -n "$name" ] && [ -x "$lib/steamapps/common/$name/_v2-entry-point" ] && { printf '%s\n' "$lib/steamapps/common/$name"; return 0; }
+  done < <(libraries)
+  return 1
+}
+proton_dir() { if [ -n "${ROK_PROTON:-}" ]; then printf '%s\n' "$ROK_PROTON"; else find_tool "Proton - Experimental"; fi; }
+
+# Each Proton says which Steam Linux Runtime it needs. In an older one the game starts, but videos stay black.
+runtime_id() {
+  local id; id=$(sed -n 's/.*"require_tool_appid"[[:space:]]*"\([0-9]*\)".*/\1/p' "$(proton_dir)/toolmanifest.vdf" 2>/dev/null || true)
+  printf '%s\n' "${id:-1628350}"
+}
+runtime_dir() {
+  if [ -n "${ROK_RUNTIME:-}" ]; then printf '%s\n' "$ROK_RUNTIME"; return; fi
+  find_app "$(runtime_id)" && return
+  find_tool "SteamLinuxRuntime_sniper"
+}
+runtime_matches() { [ -n "${ROK_RUNTIME:-}" ] || find_app "$(runtime_id)" >/dev/null; }
 
 in_prefix()     { printf '%s\n' "$PREFIX/pfx/drive_c/$SUBDIR"; }
 launcher_path() { printf '%s\n' "$(in_prefix)/launcher.exe"; }
@@ -48,13 +71,17 @@ launcher_path() { printf '%s\n' "$(in_prefix)/launcher.exe"; }
 our_pids() {                      # our_pids [process name]
   local p env
   for p in $(pgrep -u "$(id -u)" ${1:+-x "$1"} || true); do
-    env=$(tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" || true)
+    env=$(cat "/proc/$p/environ" 2>/dev/null | tr '\0' '\n' || true)
+    # a dead game whose threads linger only shows its environment through those threads
+    [ -n "$env" ] || env=$(cat "/proc/$p/task/"*/environ 2>/dev/null | tr '\0' '\n' || true)
     grep -qxF "STEAM_COMPAT_DATA_PATH=$PREFIX" <<<"$env" && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && printf '%s\n' "$p"
   done
   return 0
 }
-stop_all() {                      # ask nicely, then force
+stop_all() {                      # ask nicely, then force; "stop_all now" forces at once
   local pids; pids=$(our_pids); [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086
+  if [ "${1:-}" = now ]; then kill -KILL $pids 2>/dev/null || true; return 0; fi
   # shellcheck disable=SC2086
   kill $pids 2>/dev/null || true
   for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(our_pids)" ] && return 0; sleep 0.3; done
@@ -63,18 +90,49 @@ stop_all() {                      # ask nicely, then force
   [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
 }
 
+# After a run: whatever is left without a wineserver is dead, take it away until nothing remains.
+clear_leftovers() {
+  local _
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    [ -n "$(our_pids)" ] || return 0
+    [ -n "$(our_pids wineserver)" ] || stop_all now
+    sleep 0.3
+  done
+}
+
+# wineserver often crashes while the game closes (close_handle, a Wine bug). Nothing is left to take
+# the windows away then, so the last picture stays on screen: clean up as soon as that happens.
+watch_server() {
+  local server state
+  while :; do
+    server=$(our_pids wineserver | head -n 1)
+    if [ -z "$server" ]; then sleep 1; continue; fi        # still starting
+    # costs next to nothing while playing; Z is dead but not yet collected by its parent
+    while read -r _ _ state _ 2>/dev/null < "/proc/$server/stat" && [ "$state" != Z ]; do sleep 0.2; done
+    sleep 0.2
+    [ -n "$(our_pids wineserver)" ] || { clear_leftovers; return 0; }
+  done
+}
+
 proton_run() {                    # proton_run <working folder> <program> [arguments]
   local proton runtime dir=$1; shift
   proton=$(proton_dir)   || die "Proton Experimental not found. Install it: steam steam://install/1493710"
-  runtime=$(runtime_dir) || die "Steam Linux Runtime 3.0 (sniper) not found. Install it: steam steam://install/1628350"
+  runtime=$(runtime_dir) || die "Steam Linux Runtime not found. Install it: steam steam://install/$(runtime_id)"
+  runtime_matches || say "Note: videos will stay black until the right runtime is installed: steam steam://install/$(runtime_id)" >&2
   mkdir -p "$PREFIX"
   export STEAM_COMPAT_DATA_PATH="$PREFIX" STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM"
   export STEAM_COMPAT_INSTALL_PATH="$dir"
   export SteamGameId=$APP_ID SteamAppId=$APP_ID PROTON_USE_XALIA=0
   # Without this the terms and sign-in pages stay black or white and loading stops at 6%.
   export WINE_DISABLE_FULLSCREEN_HACK=1
+  if [ -f "$CODECS/libavcodec.so.58" ] && runtime_matches; then    # H.264 for the game's videos, see build-codecs.sh
+    case $CODECS in *[:\ ]*) die "the codecs folder must not have spaces or colons in its path: $CODECS" ;; esac
+    local lib preload=
+    for lib in avutil.so.56 swresample.so.3 swscale.so.5 avcodec.so.58 avformat.so.58 avfilter.so.7; do preload+="$CODECS/lib$lib:"; done
+    export LD_PRELOAD="$preload${LD_PRELOAD:-}" STEAM_COMPAT_MOUNTS="$CODECS${STEAM_COMPAT_MOUNTS:+:$STEAM_COMPAT_MOUNTS}"
+  fi
   local cmd=("$runtime/_v2-entry-point" --verb=waitforexitandrun -- "$proton/proton" waitforexitandrun "$@")
-  if [ -n "${ROK_DRY_RUN:-}" ]; then env | grep -E '^(STEAM_COMPAT|Steam(Game|App)Id|PROTON_USE|WINE_DIS)' | sort; printf '%q ' "${cmd[@]}"; echo; return 0; fi
+  if [ -n "${ROK_DRY_RUN:-}" ]; then env | grep -E '^(LD_PRELOAD|STEAM_COMPAT|Steam(Game|App)Id|PROTON_USE|WINE_DIS)' | sort; printf '%q ' "${cmd[@]}"; echo; return 0; fi
   cd "$dir"
   "${cmd[@]}"
 }
@@ -107,10 +165,14 @@ cmd_run() {
   if [ -z "${ROK_DRY_RUN:-}" ] && [ -n "$(our_pids MASS.exe)" ]; then
     [ -n "$(our_pids wineserver)" ] && { say "The game is already running."; return 0; }
     say "Clearing a crashed game first."       # wineserver died, a frozen window is left behind
-    stop_all
+    stop_all now
   fi
   # the real folder, so a linked game is visible inside the runtime container
-  proton_run "$(realpath -- "$(in_prefix)")" "$(launcher_path)"
+  local rc=0 watcher=
+  if [ -z "${ROK_DRY_RUN:-}" ]; then watch_server >/dev/null 2>&1 & watcher=$!; fi
+  proton_run "$(realpath -- "$(in_prefix)")" "$(launcher_path)" || rc=$?
+  if [ -n "$watcher" ]; then kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; clear_leftovers; fi
+  return $rc
 }
 
 cmd_stop() { [ -n "$(our_pids)" ] || { say "The game is not running."; return 0; }; stop_all; say "Stopped."; }
@@ -121,7 +183,8 @@ cmd_doctor() {
   no()  { say "  MISSING  $*"; bad=1; }
   if [ -d "$STEAM" ]; then ok "Steam: $STEAM"; else no "Steam folder: $STEAM"; fi
   if d=$(proton_dir)  && [ -x "$d/proton" ]; then ok "Proton: $d"; else no "Proton Experimental     (steam steam://install/1493710)"; fi
-  if d=$(runtime_dir) && [ -x "$d/_v2-entry-point" ]; then ok "Runtime: $d"; else no "Steam Linux Runtime 3.0 (steam steam://install/1628350)"; fi
+  if d=$(runtime_dir) && runtime_matches; then ok "Runtime: $d"; else no "Steam Linux Runtime     (steam steam://install/$(runtime_id))"; fi
+  if [ -f "$CODECS/libavcodec.so.58" ]; then ok "Video codecs: $CODECS"; else say "  optional H.264 for the intro videos (./build-codecs.sh)"; fi
   if [ -f "$(launcher_path)" ]; then ok "Game: $(realpath -- "$(in_prefix)")"; else no "Game (rok install <setup.exe>)"; fi
   if command -v vulkaninfo >/dev/null; then
     d=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*= //p' | paste -sd, || true)
