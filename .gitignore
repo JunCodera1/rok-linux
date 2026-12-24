@@ -1,0 +1,8 @@
+# Never commit the game, a Wine prefix (it holds sign-in data) or logs
+pfx/
+*.exe
+*.dll
+*.log
+config
+*.reg
+*.reg.bak

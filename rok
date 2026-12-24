@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Run Rise of Kingdoms (PC) on Linux with Proton Experimental, outside Steam.
+set -euo pipefail
+
+CONFIG="${ROK_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/rok-linux/config}"
+# shellcheck source=/dev/null
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+STEAM="${ROK_STEAM:-$HOME/.local/share/Steam}"
+PREFIX="${ROK_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/rok-linux}"
+APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+APP_ID=7777                       # made-up id: windows get the class steam_app_7777
+SUBDIR="Program Files (x86)/Rise of Kingdoms"
+
+say()  { printf '%s\n' "$*"; }
+die()  { printf 'rok: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'U'
+Usage: rok <command>
+
+  install <setup.exe>   run the official PC installer in the game's prefix
+  link <folder>         use a "Rise of Kingdoms" folder that already exists
+  run                   start the game
+  stop                  close the game and everything it started
+  doctor                check that everything needed is in place
+  shortcut [remove]     add or remove the entry in the application menu
+
+Settings: ~/.config/rok-linux/config (see config.example)
+U
+}
+
+find_tool() {                     # find_tool <folder name>: search every Steam library
+  local lib
+  while IFS= read -r lib; do
+    [ -d "$lib/steamapps/common/$1" ] && { printf '%s\n' "$lib/steamapps/common/$1"; return 0; }
+  done < <(printf '%s\n' "$STEAM"
+           sed -n 's/^[[:space:]]*"path"[[:space:]]*"\(.*\)"/\1/p' "$STEAM/steamapps/libraryfolders.vdf" 2>/dev/null || true)
+  return 1
+}
+proton_dir()  { if [ -n "${ROK_PROTON:-}" ]; then printf '%s\n' "$ROK_PROTON"; else find_tool "Proton - Experimental"; fi; }
+runtime_dir() { if [ -n "${ROK_RUNTIME:-}" ]; then printf '%s\n' "$ROK_RUNTIME"; else find_tool "SteamLinuxRuntime_sniper"; fi; }
+
+in_prefix()     { printf '%s\n' "$PREFIX/pfx/drive_c/$SUBDIR"; }
+launcher_path() { printf '%s\n' "$(in_prefix)/launcher.exe"; }
+
+# Pids of our own processes only, told apart by their environment: other Wine games are left alone.
+our_pids() {                      # our_pids [process name]
+  local p env
+  for p in $(pgrep -u "$(id -u)" ${1:+-x "$1"} || true); do
+    env=$(tr '\0' '\n' 2>/dev/null < "/proc/$p/environ" || true)
+    grep -qxF "STEAM_COMPAT_DATA_PATH=$PREFIX" <<<"$env" && [ "$p" != "$$" ] && [ "$p" != "$BASHPID" ] && printf '%s\n' "$p"
+  done
+  return 0
+}
+stop_all() {                      # ask nicely, then force
+  local pids; pids=$(our_pids); [ -n "$pids" ] || return 0
+  # shellcheck disable=SC2086
+  kill $pids 2>/dev/null || true
+  for _ in 1 2 3 4 5 6 7 8 9 10; do [ -z "$(our_pids)" ] && return 0; sleep 0.3; done
+  pids=$(our_pids)
+  # shellcheck disable=SC2086
+  [ -z "$pids" ] || kill -KILL $pids 2>/dev/null || true
+}
+
+proton_run() {                    # proton_run <working folder> <program> [arguments]
+  local proton runtime dir=$1; shift
+  proton=$(proton_dir)   || die "Proton Experimental not found. Install it: steam steam://install/1493710"
+  runtime=$(runtime_dir) || die "Steam Linux Runtime 3.0 (sniper) not found. Install it: steam steam://install/1628350"
+  mkdir -p "$PREFIX"
+  export STEAM_COMPAT_DATA_PATH="$PREFIX" STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM"
+  export STEAM_COMPAT_INSTALL_PATH="$dir"
+  export SteamGameId=$APP_ID SteamAppId=$APP_ID PROTON_USE_XALIA=0
+  # Without this the terms and sign-in pages stay black or white and loading stops at 6%.
+  export WINE_DISABLE_FULLSCREEN_HACK=1
+  local cmd=("$runtime/_v2-entry-point" --verb=waitforexitandrun -- "$proton/proton" waitforexitandrun "$@")
+  if [ -n "${ROK_DRY_RUN:-}" ]; then env | grep -E '^(STEAM_COMPAT|Steam(Game|App)Id|PROTON_USE|WINE_DIS)' | sort; printf '%q ' "${cmd[@]}"; echo; return 0; fi
+  cd "$dir"
+  "${cmd[@]}"
+}
+
+cmd_install() {
+  [ $# -eq 1 ] || die "usage: rok install <setup.exe>"
+  [ -f "$1" ] || die "no such file: $1"
+  local setup; setup=$(realpath -- "$1")
+  say "Starting the installer. Keep the default folder (C:\\$(printf '%s' "$SUBDIR" | tr / '\\'))."
+  proton_run "$(dirname -- "$setup")" "$setup"
+  [ -n "${ROK_DRY_RUN:-}" ] && return 0
+  [ -f "$(launcher_path)" ] || die "launcher.exe is not in $(in_prefix). Was another folder chosen, or the installer cancelled?"
+  say "Installed. Next: rok run"
+}
+
+cmd_link() {
+  [ $# -eq 1 ] || die "usage: rok link <folder>"
+  [ -f "$1/launcher.exe" ] || die "launcher.exe is not in: $1"
+  local src dst; src=$(realpath -- "$1"); dst=$(in_prefix)
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    [ "$(realpath -- "$dst")" = "$src" ] && { say "Already linked."; return 0; }
+    die "already there, not touching it: $dst"
+  fi
+  mkdir -p "$(dirname -- "$dst")"; ln -s "$src" "$dst"
+  say "Linked. Do not delete: $src"
+}
+
+cmd_run() {
+  [ -f "$(launcher_path)" ] || die "the game is not installed yet. Use: rok install <setup.exe>  or  rok link <folder>"
+  if [ -z "${ROK_DRY_RUN:-}" ] && [ -n "$(our_pids MASS.exe)" ]; then
+    [ -n "$(our_pids wineserver)" ] && { say "The game is already running."; return 0; }
+    say "Clearing a crashed game first."       # wineserver died, a frozen window is left behind
+    stop_all
+  fi
+  # the real folder, so a linked game is visible inside the runtime container
+  proton_run "$(realpath -- "$(in_prefix)")" "$(launcher_path)"
+}
+
+cmd_stop() { [ -n "$(our_pids)" ] || { say "The game is not running."; return 0; }; stop_all; say "Stopped."; }
+
+cmd_doctor() {
+  local bad=0 d
+  ok()  { say "  ok       $*"; }
+  no()  { say "  MISSING  $*"; bad=1; }
+  if [ -d "$STEAM" ]; then ok "Steam: $STEAM"; else no "Steam folder: $STEAM"; fi
+  if d=$(proton_dir)  && [ -x "$d/proton" ]; then ok "Proton: $d"; else no "Proton Experimental     (steam steam://install/1493710)"; fi
+  if d=$(runtime_dir) && [ -x "$d/_v2-entry-point" ]; then ok "Runtime: $d"; else no "Steam Linux Runtime 3.0 (steam steam://install/1628350)"; fi
+  if [ -f "$(launcher_path)" ]; then ok "Game: $(realpath -- "$(in_prefix)")"; else no "Game (rok install <setup.exe>)"; fi
+  if command -v vulkaninfo >/dev/null; then
+    d=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*= //p' | paste -sd, || true)
+    if [ -n "$d" ]; then ok "Vulkan: $d"; else no "a working Vulkan driver"; fi
+  else say "  ?        Vulkan not checked (vulkan-tools is not installed)"; fi
+  return $bad
+}
+
+cmd_shortcut() {
+  local f="$APPS/rok-linux.desktop" self; self=$(realpath -- "${BASH_SOURCE[0]}")
+  case "${1:-add}" in
+    add) case $self in *[\"\`\$\\%]*) die "the path has characters a menu entry cannot hold: $self" ;; esac
+         mkdir -p "$APPS"
+         printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Rise of Kingdoms' "Exec=\"$self\" run" \
+           'Icon=applications-games' 'Categories=Game;' "StartupWMClass=steam_app_$APP_ID" > "$f"
+         say "Added: $f" ;;
+    remove) rm -f -- "$f"; say "Removed." ;;
+    *) die "usage: rok shortcut [remove]" ;;
+  esac
+}
+
+case "${1:-}" in
+  install|link|run|stop|doctor|shortcut) c=$1; shift; "cmd_$c" "$@" ;;
+  ''|-h|--help|help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

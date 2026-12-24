@@ -1,0 +1,13 @@
+# Copy to ~/.config/rok-linux/config and uncomment what you need. This file is run by bash.
+
+# Where the Windows environment and the game live
+#ROK_PREFIX="$HOME/.local/share/rok-linux"
+
+# Steam folder, or exact folders of Proton and the runtime
+#ROK_STEAM="$HOME/.local/share/Steam"
+#ROK_PROTON="$HOME/.local/share/Steam/steamapps/common/Proton - Experimental"
+#ROK_RUNTIME="$HOME/.local/share/Steam/steamapps/common/SteamLinuxRuntime_sniper"
+
+# Mouse pointer theme, if the game shows the wrong pointer
+#export XCURSOR_THEME=Adwaita XCURSOR_SIZE=24
+#export XCURSOR_PATH="$HOME/.icons:$HOME/.local/share/icons:/usr/share/icons"
