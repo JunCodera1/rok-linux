@@ -4,7 +4,13 @@ Chạy **Rise of Kingdoms bản PC** trên Linux bằng Proton Experimental, kh�
 *Run the PC version of Rise of Kingdoms on Linux with Proton Experimental. [English below](#english).*
 
 > Dự án cá nhân, không liên quan tới Lilith Games. Kho này **không chứa file game**: bạn tự tải bộ cài từ trang chính thức.
-> Nhà phát hành không hỗ trợ chính thức Linux, bạn tự chịu trách nhiệm với tài khoản của mình.
+
+> [!WARNING]
+> **Tài khoản có thể bị khóa nhầm.** Game có phần chống gian lận của NetEase (`NEP2.dll`), không rõ nó đánh giá Proton thế nào.
+> Chưa thấy ca nào của Rise of Kingdoms, nhưng NetEase từng [khóa nhầm rồi gỡ](https://www.gamingonlinux.com/2025/01/marvel-rivals-team-issue-a-statement-on-recent-bans-for-steam-deck-and-macos-players/page=1/) người chơi Marvel Rivals trên Linux.
+> Nên hỏi nhà phát hành trước, và đừng dùng tài khoản bạn không muốn mất. Bạn tự chịu trách nhiệm.
+>
+> Script không sửa file game, không tự động chơi và không che giấu Proton khỏi phần chống gian lận. Kho này không nhận đóng góp làm những việc đó.
 
 ## Cần có
 
@@ -48,6 +54,13 @@ Khi cài, giữ nguyên thư mục mặc định. Đã có sẵn thư mục game
 Arch Linux, NVIDIA RTX 2050, Proton Experimental, KDE Plasma và Hyprland. Máy khác chưa thử.
 
 ## English
+
+> [!WARNING]
+> **Your account could be banned by mistake.** The game ships NetEase anti-cheat (`NEP2.dll`), and how it treats Proton is unknown.
+> No Rise of Kingdoms case was found, but NetEase has [wrongly banned, then unbanned](https://www.gamingonlinux.com/2025/01/marvel-rivals-team-issue-a-statement-on-recent-bans-for-steam-deck-and-macos-players/page=1/) Linux players of Marvel Rivals.
+> Ask the publisher first, and do not use an account you cannot afford to lose. Use at your own risk.
+>
+> These scripts do not modify game files, automate play or hide Proton from the anti-cheat, and contributions that do will not be accepted.
 
 Needs Steam (native package), Proton Experimental, the Steam Linux Runtime it asks for (`rok doctor` names it) and a working Vulkan driver.
 Get the installer from the official site; no game files are included here.
