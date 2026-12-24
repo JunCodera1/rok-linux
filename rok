@@ -83,7 +83,7 @@ cmd_install() {
   [ $# -eq 1 ] || die "usage: rok install <setup.exe>"
   [ -f "$1" ] || die "no such file: $1"
   local setup; setup=$(realpath -- "$1")
-  say "Starting the installer. Keep the default folder (C:\\$(printf '%s' "$SUBDIR" | tr / '\\'))."
+  say "Starting the installer. Keep the default folder (C:\\${SUBDIR//\//\\})."
   proton_run "$(dirname -- "$setup")" "$setup"
   [ -n "${ROK_DRY_RUN:-}" ] && return 0
   [ -f "$(launcher_path)" ] || die "launcher.exe is not in $(in_prefix). Was another folder chosen, or the installer cancelled?"
